@@ -104,3 +104,6 @@ Cliente + mês/ano com métricas de GBP, Ads e Site, atividades, monitoramentos,
 
 ## Etapa 5: Manual "Como usar"
 Só depois das etapas acima, com imagens reais do sistema.
+
+## Correções
+- [x] 2026-11-29 · Aba Resultados da Ficha: "Modelo JSON" e "CSV Looker" não faziam nada (as funções `baixar` e `slug` não existiam). V2.5.1: os dois baixam; o Modelo também copia. "Colar JSON" virou caixa de texto (aceita ```json em volta), grava sempre na ficha aberta (avisa se o nome no JSON era outro) e converte "R$ 1.234,56" e "4,2%" em número.

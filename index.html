@@ -747,6 +747,17 @@ details.card[open] > summary { margin-bottom: 12px; }
   </div>
 </div></div>
 
+<div class="modal-overlay" id="modal-resultado"><div class="modal modal-larga">
+  <h2>Colar resultados do mês</h2>
+  <p class="sub" id="res-cola-sub" style="margin:-8px 0 12px"></p>
+  <div class="form-group"><label for="res-cola-txt">JSON dos resultados</label><textarea id="res-cola-txt" rows="10" spellcheck="false" placeholder='{"schemaVersion":1,"cliente":"...","competencia":"2026-11", ...}' style="font-family:var(--mono);font-size:12px"></textarea></div>
+  <div id="res-cola-erro" aria-live="polite"></div>
+  <div class="modal-footer">
+    <button class="btn" onclick="closeModal('modal-resultado')">Cancelar</button>
+    <button class="btn btn-pri" onclick="gravarResultadoColado()">Importar</button>
+  </div>
+</div></div>
+
 <div class="modal-overlay" id="modal-colar"><div class="modal modal-larga">
   <h2>Colar do agente</h2>
   <p class="sub" style="margin:-8px 0 12px">Cole o bloco que o agente entregou. Ações vão para a Central de Trabalho; a grade de posições vai para o Ranking Google. Nada é gravado antes de você ver a prévia, e nada é apagado.</p>
@@ -2741,13 +2752,40 @@ function normalizarResultadoImportado(o){
  if(!cliente)throw new Error('Informe o campo cliente.'); if(!/^\d{4}-\d{2}$/.test(competencia))throw new Error('Use competencia no formato AAAA-MM.');
  const copia=JSON.parse(JSON.stringify(o)); copia.cliente=cliente;copia.competencia=competencia;copia.schemaVersion=1;copia.importadoEm=new Date().toISOString();return copia;
 }
-async function salvarResultadoIntegrado(obj){const r=integracaoRow(), reg=normalizarResultadoImportado(obj), i=r.dados.registros.findIndex(x=>x.cliente===reg.cliente&&x.competencia===reg.competencia);if(i>=0)r.dados.registros[i]=reg;else r.dados.registros.push(reg);await persist('ajustes',r);return reg;}
-async function importarJSONResultadoV233(){
- const txt=prompt('Cole o JSON gerado pelo Apps Script para '+fichaNome+'.\n\nCampos mínimos: cliente e competencia (AAAA-MM).'); if(txt===null)return;
- try{const obj=JSON.parse(txt),reg=await salvarResultadoIntegrado(obj);toast('Dados de '+reg.competencia+' importados.');renderFicha();}catch(e){alert('Não foi possível importar:\n'+e.message);}
+// V2.5.1: baixar e slug não existiam (Modelo JSON e CSV Looker davam erro); colar numa caixa; grava sempre na ficha aberta
+function slug(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'cliente';}
+function baixar(nome,conteudo,tipo){const b=new Blob([conteudo],{type:tipo||'application/octet-stream'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=nome;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);}
+// "R$ 1.234,56", "4,2%" e "1.234" viram número; texto que não é número fica como está
+function numeroColado(v){if(typeof v!=='string')return v;let t=v.replace(/R\$|%|\s/g,'');if(!t)return v;if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');else if(/^\d{1,3}(\.\d{3})+$/.test(t))t=t.replace(/\./g,'');const n=Number(t);return Number.isFinite(n)?n:v;}
+function limparNumerosResultado(o){['google_ads','gbp','seo','site'].forEach(k=>{const g=o[k];if(g&&typeof g==='object'&&!Array.isArray(g))Object.keys(g).forEach(c=>{g[c]=numeroColado(g[c]);});});return o;}
+async function salvarResultadoIntegrado(obj){
+ if(!obj||typeof obj!=='object'||Array.isArray(obj))throw new Error('O conteúdo não é um bloco JSON de resultados.');
+ const nomeNoJson=String(obj.cliente||'').trim();
+ obj=limparNumerosResultado({...obj,cliente:fichaNome}); // grava na ficha aberta, para aparecer aqui
+ const r=integracaoRow(), reg=normalizarResultadoImportado(obj), i=r.dados.registros.findIndex(x=>x.cliente===reg.cliente&&x.competencia===reg.competencia), substituiu=i>=0;
+ if(i>=0)r.dados.registros[i]=reg;else r.dados.registros.push(reg);
+ const ok=await persist('ajustes',r);
+ return {reg,ok,substituiu,nomeDiferente:nomeNoJson&&nomeNoJson!==fichaNome?nomeNoJson:''};
 }
-function importarArquivoResultadoV233(){const inp=document.createElement('input');inp.type='file';inp.accept='.json,application/json';inp.onchange=()=>{const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=async()=>{try{const obj=JSON.parse(rd.result),reg=await salvarResultadoIntegrado(obj);toast('Dados de '+reg.competencia+' importados.');renderFicha();}catch(e){alert('Não foi possível importar:\n'+e.message)}};rd.readAsText(f,'utf-8')};inp.click();}
-function baixarModeloIntegracaoV233(){const o={schemaVersion:1,cliente:fichaNome,competencia:refAtual(),google_ads:{impressoes:0,cliques:0,ctr:0,custo:0,conversoes:0,cpl:0},gbp:{visualizacoes:0,ligacoes:0,cliques_site:0,rotas:0},seo:{cliques:0,impressoes:0,ctr:0,posicao_media:0},site:{sessoes:0,conversoes:0,taxa_conversao:0},resumo:{destaques:[],problemas:[],oportunidades:[]}};baixar('modelo_integracao_'+slug(fichaNome)+'_'+refAtual()+'.json',JSON.stringify(o,null,2),'application/json');}
+function avisoImportacao(x){toast((x.ok?`Resultados de ${refLabel(x.reg.competencia)} importados`:'Não salvou no banco: veja o aviso no topo')+(x.substituiu?' (substituiu o anterior)':'')+(x.nomeDiferente?` · o JSON dizia "${x.nomeDiferente}", gravei em ${fichaNome}`:''),4500);}
+function importarJSONResultadoV233(){
+ document.getElementById('res-cola-txt').value='';document.getElementById('res-cola-erro').innerHTML='';
+ document.getElementById('res-cola-sub').textContent='Ficha: '+fichaNome+'. Os dados entram nesta ficha, no mês do campo "competencia" (AAAA-MM).';
+ openModal('modal-resultado');setTimeout(()=>document.getElementById('res-cola-txt').focus(),50);
+}
+async function gravarResultadoColado(){
+ const el=document.getElementById('res-cola-erro');
+ try{const x=await salvarResultadoIntegrado(lerJSONColado(document.getElementById('res-cola-txt').value));closeModal('modal-resultado');avisoImportacao(x);renderFicha();}
+ catch(e){el.innerHTML=`<div class="aviso av-red"><span><b>Não deu para importar.</b> ${esc(e.message)}</span></div>`;}
+}
+function importarArquivoResultadoV233(){const inp=document.createElement('input');inp.type='file';inp.accept='.json,application/json,text/plain';inp.onchange=()=>{const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=async()=>{try{const x=await salvarResultadoIntegrado(lerJSONColado(rd.result));avisoImportacao(x);renderFicha();}catch(e){alert('Não foi possível importar:\n'+e.message)}};rd.readAsText(f,'utf-8')};inp.click();}
+function modeloResultadoObj(){return {schemaVersion:1,cliente:fichaNome,competencia:refAtual(),google_ads:{impressoes:0,cliques:0,ctr:0,custo:0,conversoes:0,cpl:0},gbp:{visualizacoes:0,ligacoes:0,cliques_site:0,rotas:0},seo:{cliques:0,impressoes:0,ctr:0,posicao_media:0},site:{sessoes:0,conversoes:0,taxa_conversao:0},resumo:{destaques:[],problemas:[],oportunidades:[]}};}
+async function baixarModeloIntegracaoV233(){
+ const txt=JSON.stringify(modeloResultadoObj(),null,2);
+ let copiou=false;try{await navigator.clipboard.writeText(txt);copiou=true;}catch(e){}
+ baixar('modelo_resultados_'+slug(fichaNome)+'_'+refAtual()+'.json',txt,'application/json');
+ toast(copiou?'Modelo copiado e baixado':'Modelo baixado (este navegador não deixou copiar)',3500);
+}
 function achatar(obj,prefix='',out={}){Object.entries(obj||{}).forEach(([k,v])=>{const nk=prefix?prefix+'_'+k:k;if(v!==null&&typeof v==='object'&&!Array.isArray(v))achatar(v,nk,out);else out[nk]=Array.isArray(v)?v.join(' | '):v});return out;}
 function exportarLookerV233(){const regs=registrosIntegracao();if(!regs.length){alert('Ainda não há dados integrados.');return;}const rows=regs.map(r=>achatar(r)), cols=[...new Set(rows.flatMap(r=>Object.keys(r)))];const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv='\ufeff'+[cols.map(q).join(';'),...rows.map(r=>cols.map(c=>q(r[c])).join(';'))].join('\n');baixar('ntn_resultados_looker.csv',csv,'text/csv;charset=utf-8');}
 async function excluirResultadoV233(comp){if(!confirm('Excluir os dados importados de '+comp+' para '+fichaNome+'?'))return;const r=integracaoRow();r.dados.registros=r.dados.registros.filter(x=>!(x.cliente===fichaNome&&x.competencia===comp));await persist('ajustes',r);renderFicha();}
@@ -2954,7 +2992,7 @@ function renderDash() {
   const titulo = pendMes.length ? `${mes} tem ${plural(pendMes.length, 'mensalidade', 'mensalidades')} para confirmar`
     : antigos.length ? `Faltam ${plural(antigos.length, 'confirmação', 'confirmações')} de meses anteriores` : `${mes} está conferido`;
   const dataExt = new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  setTopo('Início · ' + dataExt, TEM_ACOES ? 'O que fazer agora' : titulo, '<span class="pill p-green">V2.5.0</span>');
+  setTopo('Início · ' + dataExt, TEM_ACOES ? 'O que fazer agora' : titulo, '<span class="pill p-green">V2.5.1</span>');
   document.getElementById('dash-foco').innerHTML = TEM_ACOES ? focoV21HTML() : '<div class="card"><h2>Central de Trabalho ainda não disponível</h2></div>';
   document.getElementById('dash-proximas').innerHTML = TEM_ACOES ? proximasV231HTML() : '';
   document.getElementById('dash-alertas').innerHTML = TEM_ACOES ? alertasCriticosV231HTML() : '';
