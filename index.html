@@ -217,6 +217,16 @@ details.card[open] > summary { margin-bottom: 12px; }
 .mg-top { background: var(--green-bg); color: var(--green-d); } .mg-meio { background: var(--amber-bg); color: var(--amber); }
 .mg-fora { background: var(--red-bg); color: var(--red); } .mg-nd { background: var(--grey-bg); }
 .modal-larga { max-width: 780px; }
+.evol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.evol-p { display: inline-flex; flex-direction: column; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line2); font-size: 13px; font-weight: 600; }
+.evol-p small { font-weight: 500; font-size: 11px; color: var(--muted); }
+.evol-p.feito { background: var(--green-bg); border-color: transparent; color: var(--green-d); }
+.evol-p.atual { background: var(--text); border-color: var(--text); color: #fff; } .evol-p.atual small { color: #C6D2CC; }
+.evol-s { color: var(--muted); }
+.pacote .pl .pill { align-self: center; }
+.porte-lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 4px; }
+.porte-lista > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 13px; }
+.porte-lista ul { margin: 6px 0 0 16px; }
 .barra-reg { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--ink); border-radius: 16px; padding: 14px 16px; }
 .barra-reg .campo { background: var(--ink2); border-color: var(--ink3); color: #fff; color-scheme: dark; }
 .barra-reg .campo.claro { background: #fff; color: var(--text); color-scheme: light; }
@@ -2070,7 +2080,7 @@ function renderGestaoCliente(itens, cont) {
   const linha = Object.keys(porData).map(d => `<div class="tl"><div class="tl-d">${fmtDate(d)}</div><div class="tl-r"><i></i><span></span></div><div class="tl-c">${porData[d].map(a => cartaoAcao(a, false)).join('')}</div></div>`).join('');
   cont.innerHTML = `<div class="cols">
     <div class="g3" style="display:flex;flex-direction:column;gap:6px">${linha || vazioG(`Nada registrado para ${esc(gesCliente)}${gesServ ? ' neste serviço' : ''}. Use a barra acima: tipo, o que foi feito e por quê, e a data.`)}</div>
-    <div class="g1 lado">${c ? cartaoPacote(c) : ''}
+    <div class="g1 lado">${c ? cartaoPacote(c) + cartaoCotaMes(c) : ''}
       <div class="card"><div class="card-h"><h2>Em aberto</h2></div>${abertos.length ? abertos.map(a => `<div class="fila-l"><div class="quem" style="font-size:14px"><span class="pill ${TIPOS_G[a.tipo] ? TIPOS_G[a.tipo].cor : ''}">${esc((TIPOS_G[a.tipo] || {}).rot || a.tipo)}</span> ${esc(curto(a.texto, 70))}</div></div>`).join('') : '<div class="sub">Nada em aberto com este cliente.</div>'}</div>
     </div>
   </div>`;
@@ -2129,7 +2139,8 @@ async function registrarAcao() {
     historico.push(h); await persist('historico',h); await persist('acoes',a);
     const cumpriu=await cumprirRotinaPorAtividade(a);
     document.getElementById('ges-texto').value='';document.getElementById('ges-qtd').value='';document.getElementById('ges-min').value='';
-    renderAtual(); atualizarContaGestao(); toast(cumpriu?'Atividade registrada e obrigação correspondente cumprida.':'Atividade registrada no Histórico.',3200); return;
+    const cota=avisoCota(cliente,chave,mesDeData(data));
+    renderAtual(); atualizarContaGestao(); toast((cumpriu?'Atividade registrada e obrigação correspondente cumprida.':'Atividade registrada no Histórico.')+cota,cota?5000:3200); return;
   }
   if(!texto){toast('Escreva o que foi feito');return;}
   const a={id:uid(),cliente,servico,tipo,data,texto,status:tipo==='contato'?'fechado':'aberto',statusOperacional:tipo==='contato'?'concluida':tipo==='espera'?'aguardando':'a_fazer',origem:'manual',schemaVersion:2,impacto:3,urgencia:3,confianca:2,esforco:3};
@@ -2286,6 +2297,114 @@ function tabelaValor(s, c) { const t = tabela().servicos[s]; return t ? Math.rou
 function alvoDe(c) { return pacoteDe(c).tabela; }
 function itensInclui(s) { return String(s || '').split(',').map(i => i.trim()).filter(Boolean).map(i => i[0].toUpperCase() + i.slice(1)); }
 function arred10(v) { return Math.round(v / 10) * 10; }
+// ── V2.6.0: entregáveis por porte (o que cada porte inclui, o tempo e como o app conta no mês) ──
+// Cada item: [id, cota do mês (null = contínuo, sem cota), nota]. Ads e Site: mesma estrutura quando forem definidos.
+const PORTES_SERVICO = {
+  GMN: {
+    p: { horas: 2, itens: [['posts', 2], ['avaliacoes', null], ['relatorio', 1]] },
+    m: { horas: 3, itens: [['posts', 3], ['avaliacoes', null], ['ranking', 1], ['melhoria', 1], ['relatorio', 1]] },
+    c: { horas: 4, itens: [['posts', 4, '1 por semana'], ['avaliacoes', null], ['ranking', 1], ['melhoria', null], ['relatorio', 1]] }
+  }
+  // ADS: { p:{ horas, itens:[...] }, m:{...}, c:{...} },
+  // Site: { ... }
+};
+// Como cada entregável aparece no texto e o que conta como feito (atividadeChave da Central de Trabalho)
+const ENTREGAVEIS = {
+  posts:      { rot: (q, nota) => `${q} postagens por mês${nota ? ' (' + nota + ')' : ''}`, curto: 'Postagens', chaves: ['gbp_posts'] },
+  avaliacoes: { rot: () => 'Respostas às avaliações', curto: 'Respostas às avaliações', chaves: ['gbp_avaliacoes'] },
+  ranking:    { rot: () => 'Medição mensal do ranking', curto: 'Medição do ranking', chaves: ['gbp_ranking'] },
+  melhoria:   { rot: q => q == null ? 'Melhorias contínuas no perfil' : `${q} melhoria no perfil por mês (fotos, serviços ou perguntas)`, curto: 'Melhorias no perfil', chaves: ['gbp_fotos', 'gbp_servicos', 'gbp_perfil'] },
+  relatorio:  { rot: () => 'Relatório do mês', curto: 'Relatório do mês', chaves: ['relatorio'] }
+};
+const ORDEM_PORTES = ['p', 'm', 'c'];
+const rotPorte = k => (PORTES.find(p => p[0] === k) || [k, k])[1];
+function portesDef(svc, porte) { const d = PORTES_SERVICO[svc]; return d ? d[porte] || d.c : null; }
+function incluiDe(svc, porte) {
+  const d = portesDef(svc, porte);
+  if (!d) return itensInclui(tabela().servicos[svc].inclui);
+  return d.itens.map(([id, q, nota]) => ENTREGAVEIS[id].rot(q, nota));
+}
+function horasDe(svc, porte) { const d = portesDef(svc, porte); return d ? d.horas : tabela().servicos[svc].horas; }
+function valorPorte(svc, porte) { return Math.round(tabela().servicos[svc].valor * pctPorte(porte)); }
+const fmtHoras = h => String(h).replace('.', ',') + ' h';
+
+// ── contagem do mês ──
+const mesDeData = d => String(d || '').slice(0, 7);
+function atividadesDoMes(nome, ref, chaves) {
+  return gesItens.filter(a => a.tipo === 'atividade' && a.cliente === nome && mesDeData(a.data) === ref && chaves.includes(a.atividadeChave));
+}
+const somaQtd = arr => arr.reduce((t, a) => t + (+a.quantidade || 1), 0);
+function feitoNoMes(nome, ref, id) {
+  const e = ENTREGAVEIS[id], ativ = somaQtd(atividadesDoMes(nome, ref, e.chaves));
+  // postagens: pela tela Postagens ou pela Central. Usa o maior dos dois para não contar o mesmo post duas vezes.
+  if (id === 'posts') return Math.max(totalPosts(nome, ref), ativ);
+  if (id === 'ranking') {
+    const datas = new Set(atividadesDoMes(nome, ref, e.chaves).map(a => String(a.data).slice(0, 10)));
+    historico.filter(h => h.cliente === nome && h.etapa === 'ranking' && mesDeData(h.data) === ref).forEach(h => datas.add(String(h.data).slice(0, 10)));
+    ranking.forEach(r => (r.clientes || []).forEach(cp => { if (cp.nome !== nome) return;
+      [cp.data || r.data, ...(cp.hist || []).map(h => h.data)].forEach(d => { if (mesDeData(d) === ref) datas.add(String(d).slice(0, 10)); }); }));
+    return datas.size;
+  }
+  if (id === 'melhoria') return ativ + gesItens.filter(a => a.cliente === nome && ['mudanca', 'teste'].includes(a.tipo) && svcCanon(a.servico) === 'gbp' && mesDeData(a.data) === ref).length;
+  return ativ;
+}
+const ETAPAS_GBP = ['posts', 'avaliacoes', 'ranking'];
+function minutosServicoMes(nome, ref, svc) {
+  const s = svcCanon(svc);
+  return historico.filter(h => h.cliente === nome && mesDeData(h.data) === ref && (svcCanon(h.servico) === s || (s === 'gbp' && !h.servico && ETAPAS_GBP.includes(h.etapa))))
+    .reduce((t, h) => t + (+h.minutos || 0), 0);
+}
+function cotaMes(c, svc, ref) {
+  const porte = porteDe(c), d = portesDef(svc, porte); if (!d) return null;
+  const itens = d.itens.map(([id, q, nota]) => {
+    const feito = feitoNoMes(c.nome, ref, id);
+    const estado = q == null ? 'continuo' : feito < q ? 'falta' : feito === q ? 'bateu' : 'passou';
+    return { id, q, nota, feito, estado, rot: ENTREGAVEIS[id].rot(q, nota), curto: ENTREGAVEIS[id].curto };
+  });
+  return { svc, porte, ref, itens, horas: d.horas, min: minutosServicoMes(c.nome, ref, svc === 'GMN' ? 'gbp' : svc) };
+}
+// aviso depois de registrar uma atividade: "3 de 3 postagens (porte Médio): cota batida"
+function avisoCota(nome, chave, ref) {
+  const c = clientes.find(x => x.nome === nome); if (!c || !(c.servicos || []).includes('GMN')) return '';
+  const id = Object.keys(ENTREGAVEIS).find(k => ENTREGAVEIS[k].chaves.includes(chave)); if (!id) return '';
+  const q = cotaMes(c, 'GMN', ref || refAtual()); if (!q) return '';
+  const it = q.itens.find(x => x.id === id);
+  if (!it) return ` · ${ENTREGAVEIS[id].curto} não faz parte do porte ${rotPorte(q.porte)}: trabalho fora do pacote`;
+  if (it.estado === 'continuo') return '';
+  const base = ` · ${it.curto}: ${it.feito} de ${it.q} no mês (porte ${rotPorte(q.porte)})`;
+  return it.estado === 'bateu' ? base + ', cota batida' : it.estado === 'passou' ? base + `, passou ${it.feito - it.q} da cota` : base;
+}
+// caminho de evolução: portes do Perfil → Google Ads → Site, com sugestão quando passa da cota com frequência
+function evolucaoDe(c) {
+  if (!(c.servicos || []).includes('GMN') || !PORTES_SERVICO.GMN) return null;
+  const pc = porteDe(c), i = ORDEM_PORTES.indexOf(pc), t = tabela();
+  const meses = [1, 2, 3].map(n => refAdd(refAtual(), -n));
+  const acima = meses.filter(m => { const q = cotaMes(c, 'GMN', m); return q.itens.some(x => x.estado === 'passou') || (q.min && q.min > q.horas * 60 * 1.1); });
+  const temAds = (c.servicos || []).includes('ADS'), temSite = (c.servicos || []).includes('Site');
+  const passos = ORDEM_PORTES.map((k, j) => ({ rot: 'Perfil ' + rotPorte(k).toLowerCase(), valor: valorPorte('GMN', k), estado: j < i ? 'feito' : j === i ? 'atual' : 'prox' }));
+  passos.push({ rot: '+ Google Ads', valor: valorPorte('ADS', pc), estado: temAds ? 'feito' : 'prox' });
+  passos.push({ rot: '+ Site', valor: null, estado: temSite ? 'feito' : 'prox' });
+  let sugestao = '';
+  if (i < 2 && acima.length >= 2) { const nx = ORDEM_PORTES[i + 1];
+    sugestao = `Passou da cota ou do tempo em ${acima.length} dos últimos 3 meses: proponha o porte ${rotPorte(nx)} (${fmtBRL(valorPorte('GMN', nx))}/mês, +${fmtBRL(valorPorte('GMN', nx) - valorPorte('GMN', pc))}).`; }
+  else if (i < 2 && acima.length === 1) sugestao = `Passou da cota em 1 dos últimos 3 meses. Se repetir, proponha o porte ${rotPorte(ORDEM_PORTES[i + 1])}.`;
+  else if (i === 2 && !temAds) sugestao = 'Porte cheio no Perfil: o próximo passo é o Google Ads, quando o relatório do perfil mostrar resultado.';
+  else if (temAds && !temSite) sugestao = 'Com Perfil e Ads: o próximo passo é a página para receber o clique (Site).';
+  return { passos, sugestao, acima: acima.length };
+}
+const COTA_EST = { falta: ['Falta', 'p-amb'], bateu: ['Cota batida', 'p-ok'], passou: ['Passou da cota', 'p-red'], continuo: ['Contínuo', ''] };
+function cartaoCotaMes(c) {
+  if (!(c.servicos || []).includes('GMN') || !PORTES_SERVICO.GMN) return '';
+  const ref = refAtual(), q = cotaMes(c, 'GMN', ref), ev = evolucaoDe(c), pctT = q.horas ? q.min / (q.horas * 60) : 0;
+  return `<div class="card pacote"><div class="card-h"><h2>Pacote do mês</h2><span class="sub">Perfil · porte ${rotPorte(q.porte).toLowerCase()} · ${nomeMes(ref).toLowerCase()}</span></div>
+    ${q.itens.map(it => `<div class="pl"><span>${esc(it.curto)}${it.q != null ? `<div class="sub">${it.feito} de ${it.q}</div>` : `<div class="sub">${plural(it.feito, 'registro', 'registros')} no mês</div>`}</span><span class="pill ${COTA_EST[it.estado][1]}">${COTA_EST[it.estado][0]}</span></div>`).join('')}
+    <div class="pl"><span>Tempo registrado<div class="sub">estimado ${fmtHoras(q.horas)} por mês</div></span><b style="${pctT > 1.1 ? 'color:var(--red)' : ''}">${q.min ? fmtMin(q.min) : '—'}</b></div>
+    <div class="sub">Conta o que você registra como Atividade na Central de Trabalho, as postagens marcadas e as medições do Ranking.</div>
+    ${ev ? `<div class="eyebrow" style="margin-top:12px">Caminho de evolução</div>
+      <div class="evol">${ev.passos.map(p => `<span class="evol-p ${p.estado}">${esc(p.rot)}${p.valor ? `<small>${fmtBRL(p.valor)}</small>` : ''}</span>`).join('<span class="evol-s" aria-hidden="true">→</span>')}</div>
+      ${ev.sugestao ? `<div class="aviso ${ev.acima >= 2 ? 'av-amb' : 'av-info'}" style="margin-top:8px"><span>${esc(ev.sugestao)}</span></div>` : ''}` : ''}
+  </div>`;
+}
 function ultimoReajuste(nome) { const h = historico.filter(x => x.cliente === nome && /^Valor mensal alterado/.test(x.texto || '')).map(x => x.data).sort().pop(); return h || null; }
 
 function renderPrecos() {
@@ -2311,7 +2430,7 @@ function renderTabela(el) {
         <td class="tr"><input type="number" min="0" class="campo num" id="tb-${k}-valor" value="${s.valor}" aria-label="Valor ${esc(s.nome)}"></td>
         <td class="tr"><input type="number" min="0" step="0.5" class="campo num" id="tb-${k}-horas" value="${s.horas}" aria-label="Horas ${esc(s.nome)}"></td>
         <td class="tr mono">${s.horas ? fmtBRL(Math.round(s.valor / s.horas)) : '—'}</td></tr>
-        <tr><td colspan="4" style="padding-top:0"><label class="inclui">O que inclui<input class="campo" id="tb-${k}-inclui" value="${esc(s.inclui)}" aria-label="O que inclui ${esc(s.nome)}"></label></td></tr>`; }).join('')}
+        <tr><td colspan="4" style="padding-top:0">${PORTES_SERVICO[k] ? `<div class="sub">O que inclui em cada porte</div><div class="porte-lista">${ORDEM_PORTES.map(pk => `<div><b>${rotPorte(pk)}</b> · ${fmtBRL(Math.round(s.valor * (t.portes[pk] || 100) / 100))} · ${fmtHoras(horasDe(k, pk))}/mês<ul>${incluiDe(k, pk).map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</div>` : `<label class="inclui">O que inclui<input class="campo" id="tb-${k}-inclui" value="${esc(s.inclui)}" aria-label="O que inclui ${esc(s.nome)}"></label>`}</td></tr>`; }).join('')}
       <tr><td><b>Criação de site</b><div class="sub">uma vez · cobrada à parte</div></td><td class="tr" colspan="3"><span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">de <input type="number" min="0" class="campo num" id="tb-cri-de" value="${t.criacao.de}" aria-label="Criação de site, de"> até <input type="number" min="0" class="campo num" id="tb-cri-ate" value="${t.criacao.ate}" aria-label="Criação de site, até"></span></td></tr>
       </tbody></table></div>
       <div class="eyebrow" style="margin:16px 0 8px">Porte do cliente (% do valor cheio)</div>
@@ -2333,7 +2452,7 @@ async function salvarTabela() {
   const novo = { servicos:{}, criacao:{ de:num('tb-cri-de'), ate:num('tb-cri-ate') }, portes:{} };
   const anota = (item, de, para) => { if (String(de) !== String(para)) hist.push({ data:hoje, item, de:String(de), para:String(para) }); };
   SVC_TAB.forEach(k => {
-    const s = t.servicos[k], v = num(`tb-${k}-valor`), h = num(`tb-${k}-horas`), inc = document.getElementById(`tb-${k}-inclui`).value.trim();
+    const s = t.servicos[k], v = num(`tb-${k}-valor`), h = num(`tb-${k}-horas`), elInc = document.getElementById(`tb-${k}-inclui`), inc = elInc ? elInc.value.trim() : '';
     novo.servicos[k] = { nome:s.nome, valor:v, horas:h, inclui:inc || s.inclui };
     anota(s.nome, fmtBRL(s.valor), fmtBRL(v)); anota(s.nome + ' (horas)', s.horas + ' h', h + ' h');
   });
@@ -2462,9 +2581,9 @@ function renderOrcamento(el) {
       <div class="eyebrow">Oferta de entrada</div>
       <h3>${esc(info.nome)}</h3>
       <div><span class="big">${fmtBRL(valor)}</span> <span class="sub">por mês</span></div>
-      <ul class="prova">${itensInclui(info.inclui).map(i => `<li>${esc(i)}</li>`).join('')}</ul>
+      <ul class="prova">${incluiDe(entrada, orcPorte).map(i => `<li>${esc(i)}</li>`).join('')}</ul>
       <div class="linha">${PORTES.map(([k, r]) => `<button class="btn-linha ${orcPorte === k ? 'on' : ''}" ${orcPorte === k ? 'aria-pressed="true"' : ''} onclick="orcPorte='${k}';renderPrecos()">${r} · ${t.portes[k]}%</button>`).join('')}</div>
-      <div class="sub">Tempo estimado: ${String(info.horas).replace('.', ',')} h por mês</div>
+      <div class="sub">Tempo estimado: ${fmtHoras(horasDe(entrada, orcPorte))} por mês</div>
       <div class="eyebrow" style="color:#F5B544;margin-top:6px">Guardado para depois (fora da proposta)</div>
       <ul class="prova">${prox.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <button class="btn btn-mint" onclick="copiarProposta()">Copiar proposta só com esta oferta</button>
@@ -2477,10 +2596,10 @@ function dadosOrc() {
   return { p, entrada, info, valor: Math.round(info.valor * pctPorte(orcPorte)) };
 }
 function textoProposta() {
-  const { p, info, valor } = dadosOrc(), bur = buracosDe(p.nome);
+  const { p, entrada, info, valor } = dadosOrc(), bur = buracosDe(p.nome);
   return `Oi, tudo bem? Segue a proposta, direto ao ponto:\n\n` +
     (bur.length ? `Pelo que vi no seu perfil hoje: ${bur.slice(0, 4).map(b => b.nome.toLowerCase()).join('; ')}.\n\n` : '') +
-    `*${info.nome}*\n${fmtBRL(valor)} por mês\n\nIncluso:\n${itensInclui(info.inclui).map(i => '• ' + i).join('\n')}\n\n` +
+    `*${info.nome}*\n${fmtBRL(valor)} por mês\n\nIncluso:\n${incluiDe(entrada, orcPorte).map(i => '• ' + i).join('\n')}\n\n` +
     `Começamos por aqui. Quando o resultado aparecer no relatório, conversamos sobre o próximo passo.\n\nQualquer dúvida, é só responder.`;
 }
 async function copiarProposta() { const t = textoProposta(); try { await navigator.clipboard.writeText(t); toast('Proposta copiada'); } catch(e) { prompt('Copie a proposta:', t); } }
@@ -2608,7 +2727,7 @@ function renderFichaResumo(el, c, p, f, ult) {
       <div class="card"><div class="card-h"><h2>Auditoria</h2><span class="sub">${ult ? 'última em ' + fmtDate(ult.data) : 'ainda não feita'}</span></div>
         <div class="tiles-p">${Object.keys(AUD).map(a => `<div class="tile-p"><span class="eyebrow">${AUD[a].rot}</span><b class="${contaBur(ch, a) ? 'r' : ''}">${ult ? contaBur(ch, a) : '—'}</b><span class="sub">problemas</span></div>`).join('')}</div>
         <button class="btn btn-fill" style="margin-top:12px" onclick="fichaAba='auditoria';renderFicha()">${ult ? 'Ver ou refazer' : 'Fazer auditoria'}</button></div>
-      ${c ? cartaoPacote(c) : ''}
+      ${c ? cartaoPacote(c) + cartaoCotaMes(c) : ''}
     </div>
   </div>`;
 }
@@ -2992,7 +3111,7 @@ function renderDash() {
   const titulo = pendMes.length ? `${mes} tem ${plural(pendMes.length, 'mensalidade', 'mensalidades')} para confirmar`
     : antigos.length ? `Faltam ${plural(antigos.length, 'confirmação', 'confirmações')} de meses anteriores` : `${mes} está conferido`;
   const dataExt = new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  setTopo('Início · ' + dataExt, TEM_ACOES ? 'O que fazer agora' : titulo, '<span class="pill p-green">V2.5.1</span>');
+  setTopo('Início · ' + dataExt, TEM_ACOES ? 'O que fazer agora' : titulo, '<span class="pill p-green">V2.6.0</span>');
   document.getElementById('dash-foco').innerHTML = TEM_ACOES ? focoV21HTML() : '<div class="card"><h2>Central de Trabalho ainda não disponível</h2></div>';
   document.getElementById('dash-proximas').innerHTML = TEM_ACOES ? proximasV231HTML() : '';
   document.getElementById('dash-alertas').innerHTML = TEM_ACOES ? alertasCriticosV231HTML() : '';
@@ -3687,7 +3806,7 @@ async function converterParaAtivo(id) {
 // Cada post marcado é um registro no histórico (tipo "post") com a data. A contagem do mês fica em postagens.qtd.
 const META_PADRAO = 4;
 let postRef = null;
-function metaDe(c) { return (TEM_META && c.meta_posts) ? +c.meta_posts : META_PADRAO; }
+function metaDe(c) { if (TEM_META && c.meta_posts) return +c.meta_posts; const d = (c.servicos || []).includes('GMN') && portesDef('GMN', porteDe(c)), it = d && d.itens.find(x => x[0] === 'posts'); return it ? it[1] : META_PADRAO; }
 function postsDe(nome, ref) { return historico.filter(h => h.tipo === 'post' && h.cliente === nome && String(h.data).slice(0,7) === ref).sort((a,b) => String(a.data).localeCompare(String(b.data))); }
 function semanaDe(iso) { const d = +String(iso).slice(8,10); return d <= 7 ? 1 : d <= 14 ? 2 : d <= 21 ? 3 : 4; }
 function limSemana(ref, s) { return [[1,7],[8,14],[15,21],[22,ultimoDia(ref)]][s-1]; }
@@ -3760,7 +3879,7 @@ async function salvarPost() {
   closeModal('modal-post'); renderAtual();
   const ok = await persist('historico', h);
   await persist('postagens', reg);
-  if (ok) toast(`Post de ${c.nome} marcado em ${fmtDia(data)}`);
+  if (ok) { const cota = avisoCota(c.nome, 'gbp_posts', ref); toast(`Post de ${c.nome} marcado em ${fmtDia(data)}` + cota, cota ? 4500 : 0); }
 }
 async function removerPost(hid) {
   const h = historico.find(x => x.id === hid); if (!h) return;

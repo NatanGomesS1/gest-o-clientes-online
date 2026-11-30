@@ -107,3 +107,6 @@ Só depois das etapas acima, com imagens reais do sistema.
 
 ## Correções
 - [x] 2026-11-29 · Aba Resultados da Ficha: "Modelo JSON" e "CSV Looker" não faziam nada (as funções `baixar` e `slug` não existiam). V2.5.1: os dois baixam; o Modelo também copia. "Colar JSON" virou caixa de texto (aceita ```json em volta), grava sempre na ficha aberta (avisa se o nome no JSON era outro) e converte "R$ 1.234,56" e "4,2%" em número.
+- [x] 2026-11-30 · Preços: o porte (Pequeno 60%, Médio 80%, Cheio 100%) muda também a lista do que inclui e o tempo estimado (GBP: 2 h, 3 h, 4 h). A proposta copiada usa a lista do porte. Estrutura `PORTES_SERVICO` pronta para Ads e Site. V2.6.0.
+- [x] 2026-11-30 · Cota do mês: ao registrar Atividade na Central ou marcar post, o app avisa "X de Y no mês (porte …)", "cota batida" ou "passou da cota". Card "Pacote do mês" na Ficha e na Central do cliente, com tempo registrado × estimado e caminho de evolução (Perfil pequeno → médio → cheio → Google Ads → Site). Meta de posts sem valor próprio passa a ser a do porte. V2.6.0.
+- [ ] 2026-11-30 · Definir os entregáveis por porte do Google Ads e do Site (quantos ajustes, relatórios, horas) para ligar a mesma lógica · Natan
