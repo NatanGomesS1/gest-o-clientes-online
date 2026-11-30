@@ -2586,6 +2586,7 @@ function renderOrcamento(el) {
       <div class="sub">Tempo estimado: ${fmtHoras(horasDe(entrada, orcPorte))} por mês</div>
       <div class="eyebrow" style="color:#F5B544;margin-top:6px">Guardado para depois (fora da proposta)</div>
       <ul class="prova">${prox.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <label class="mini" style="margin-top:6px">Nome de quem recebe<input class="campo" id="orc-nome" value="${esc(nomeContatoOrc(p))}" placeholder="Ex: Jorge (em branco: só “Oi!”)"></label>
       <button class="btn btn-mint" onclick="copiarProposta()">Copiar proposta só com esta oferta</button>
       <button class="btn-linha" onclick="registrarProposta()">Registrar no Comercial: proposta enviada</button>
     </div>
@@ -2595,14 +2596,28 @@ function dadosOrc() {
   const p = possiveis.find(x => x.id === orcSel), t = tabela(), entrada = orcQ.q1 && orcQ.q2 ? 'ADS' : 'GMN', info = t.servicos[entrada];
   return { p, entrada, info, valor: Math.round(info.valor * pctPorte(orcPorte)) };
 }
+// empresa ligada ao possível cliente (cadastro único): é lá que o nome do contato fica guardado
+function empresaDoPossivel(p) { return p ? (clientes.find(c => p.empresaId && c.id === p.empresaId) || clientes.find(c => c.nome === p.nome)) : null; }
+function nomeContatoOrc(p) { return ex(empresaDoPossivel(p)).contatoNome || ''; }
+function primeiroNome(s) { return String(s || '').trim().split(/\s+/)[0] || ''; }
 function textoProposta() {
   const { p, entrada, info, valor } = dadosOrc(), bur = buracosDe(p.nome);
-  return `Oi, tudo bem? Segue a proposta, direto ao ponto:\n\n` +
+  const campo = document.getElementById('orc-nome'), nome = primeiroNome(campo ? campo.value : nomeContatoOrc(p));
+  const doQue = entrada === 'ADS' ? `os anúncios da ${p.nome} no Google` : `o perfil da ${p.nome} no Google`;
+  return `Oi${nome ? ', ' + nome : ''}! Segue a proposta para ${doQue}, direto ao ponto:\n\n` +
     (bur.length ? `Pelo que vi no seu perfil hoje: ${bur.slice(0, 4).map(b => b.nome.toLowerCase()).join('; ')}.\n\n` : '') +
     `*${info.nome}*\n${fmtBRL(valor)} por mês\n\nIncluso:\n${incluiDe(entrada, orcPorte).map(i => '• ' + i).join('\n')}\n\n` +
-    `Começamos por aqui. Quando o resultado aparecer no relatório, conversamos sobre o próximo passo.\n\nQualquer dúvida, é só responder.`;
+    `Sem fidelidade: se não fizer sentido, é só avisar e a gente para no mês seguinte.\n\n` +
+    `Começamos por aqui. Quando o resultado aparecer no relatório, conversamos sobre o próximo passo.\n\n` +
+    `Posso começar ainda essa semana?`;
 }
-async function copiarProposta() { const t = textoProposta(); try { await navigator.clipboard.writeText(t); toast('Proposta copiada'); } catch(e) { prompt('Copie a proposta:', t); } }
+async function copiarProposta() {
+  const t = textoProposta();
+  try { await navigator.clipboard.writeText(t); toast('Proposta copiada'); } catch(e) { prompt('Copie a proposta:', t); }
+  // guarda o nome digitado na empresa, para a próxima proposta e o relatório
+  const { p } = dadosOrc(), c = empresaDoPossivel(p), campo = document.getElementById('orc-nome'), nome = campo ? campo.value.trim() : '';
+  if (c && TEM_EXTRA && nome !== (ex(c).contatoNome || '')) await salvarExtra(c, { contatoNome: nome });
+}
 async function registrarProposta() {
   const { p, entrada, info, valor } = dadosOrc(); if (!p) return;
   p.valor = valor; p.servicos = entrada;
